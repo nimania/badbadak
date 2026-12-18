@@ -1,4 +1,4 @@
-import json,os,re,html,sys,time,argparse,datetime as dt,urllib.request,urllib.parse
+import json,os,re,html,sys,time,argparse,datetime as dt,urllib.request,urllib.parse,io,uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 STATE=ROOT/'data/telegram-published.json'
@@ -83,6 +83,59 @@ def editorial_pending(candidates, seen, plan):
    item['category']=packet['category']
   out.append(item)
  return out
+def editorial_reissues(candidates, seen, plan):
+ # Explicit one-time resend, separate from the immutable original publication receipt.
+ rows=plan.get('reissues',{})
+ if not isinstance(rows,dict):raise ValueError('Malformed reissue queue')
+ originals={o['key']:o for o in candidates}
+ out=[]
+ for key,packet in rows.items():
+  if not isinstance(key,str) or not key.startswith('reissue:') or key in seen:continue
+  if not isinstance(packet,dict) or packet.get('status')!='ready':continue
+  source_key=packet.get('source_key')
+  original=originals.get(source_key)
+  prior=seen.get(source_key)
+  if original is None or not isinstance(prior,dict) or prior.get('message_id')!=packet.get('original_message_id'):continue
+  usable=editorial_pending([original],{},{"schema_version":1,"items":{source_key:packet}})
+  media=packet.get('media')
+  if not usable or packet.get('media_reviewed') is not True or not isinstance(media,list) or len(media)!=2:continue
+  if [m.get('type') for m in media if isinstance(m,dict)]!=['photo','video']:continue
+  # The pilot uses two directly observed assets from the source article's media host.
+  if original.get('source')!='bartarinha-feed.json':continue
+  if not all(isinstance(m.get('url'),str) and urllib.parse.urlparse(m['url']).scheme=='https' and urllib.parse.urlparse(m['url']).hostname=='mcdn.bartarinha.ir' for m in media):continue
+  item=dict(usable[0],key=key,source_key=source_key,original_message_id=prior['message_id'],album=media)
+  out.append(item)
+ return out
+def fetch_media(url,limit,referer):
+ req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':referer})
+ with urllib.request.urlopen(req,timeout=30) as resp:
+  data=resp.read(limit+1)
+ if not data or len(data)>limit:raise ValueError('Media size invalid')
+ return data
+def make_album(o):
+ # Convert the exact source video poster to JPEG without altering its content.
+ from PIL import Image
+ photo=fetch_media(o['album'][0]['url'],8*1024*1024,o['link'])
+ video=fetch_media(o['album'][1]['url'],40*1024*1024,o['link'])
+ if b'ftyp' not in video[:64]:raise ValueError('Expected MP4 video')
+ buf=io.BytesIO()
+ with Image.open(io.BytesIO(photo)) as img:
+  img.convert('RGB').save(buf,format='JPEG',quality=92)
+ caption=message(o)+'\n\n<a href="'+html.escape(o['link'],quote=True)+'">خبر اصلی و ویدئوهای بیشتر</a>'
+ media=[{'type':'photo','media':'attach://photo','caption':caption,'parse_mode':'HTML'},{'type':'video','media':'attach://video','supports_streaming':True}]
+ return {'chat_id':'-1004451374854','media':json.dumps(media,ensure_ascii=False)}, {'photo':('masuleh.jpg','image/jpeg',buf.getvalue()),'video':('masuleh.mp4','video/mp4',video)}
+def call_multipart(token,method,values,files):
+ boundary='badbadak-'+uuid.uuid4().hex
+ chunks=[]
+ for key,value in values.items():
+  chunks.extend([('--'+boundary+'\r\nContent-Disposition: form-data; name="'+key+'"\r\n\r\n').encode(),str(value).encode(),b'\r\n'])
+ for key,(filename,mime,data) in files.items():
+  chunks.extend([('--'+boundary+'\r\nContent-Disposition: form-data; name="'+key+'"; filename="'+filename+'"\r\nContent-Type: '+mime+'\r\n\r\n').encode(),data,b'\r\n'])
+ chunks.append(('--'+boundary+'--\r\n').encode())
+ req=urllib.request.Request('https://api.telegram.org/bot'+token+'/'+method,data=b''.join(chunks),headers={'Content-Type':'multipart/form-data; boundary='+boundary})
+ with urllib.request.urlopen(req,timeout=90) as resp:result=json.load(resp)
+ if not result.get('ok'):raise RuntimeError('Telegram album rejected: '+str(result.get('description')))
+ return result['result']
 def category(title):
  for label,pattern in CATEGORIES:
   if re.search(pattern,title,re.IGNORECASE):return label
@@ -139,7 +192,9 @@ def main():
   seen.update({x['key']:'bootstrap' for x in candidates})
   STATE.write_text(json.dumps({'published':seen},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
   print('Initialized without sending archived news:',len(candidates));return
- try:pending=editorial_pending(candidates,seen,read(EDITORIAL,None))
+ try:
+  plan=read(EDITORIAL,None)
+  pending=editorial_pending(candidates,seen,plan)+editorial_reissues(candidates,seen,plan)
  except ValueError as e:sys.exit(str(e))
  if not pending:print('No fresh editorial-approved items; raw items held');return
  token=os.getenv('NESHANIKERMAN_BOT_TOKEN','')
@@ -154,6 +209,17 @@ def main():
  for o in pending[:8]:
   base={'chat_id':'-1004451374854','parse_mode':'HTML','reply_markup':buttons(o)}
   try:
+   if o.get('album'):
+    values,files=make_album(o)
+    # Reserve once before the outbound request. An ambiguous send is held for readback, not retried automatically.
+    seen[o['key']]={'status':'attempted','source_key':o['source_key'],'original_message_id':o['original_message_id'],'attempted_at':dt.datetime.now(dt.timezone.utc).isoformat()}
+    STATE.write_text(json.dumps({'published':seen},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    results=call_multipart(token,'sendMediaGroup',values,files)
+    if not isinstance(results,list) or len(results)!=2 or not all(isinstance(x,dict) and isinstance(x.get('message_id'),int) for x in results):
+     raise ValueError('Incomplete Telegram album response; read back before retry')
+    seen[o['key']]={'status':'published','source_key':o['source_key'],'original_message_id':o['original_message_id'],'message_id':results[0]['message_id'],'message_ids':[x['message_id'] for x in results],'media_group_id':results[0].get('media_group_id'),'media_types':['photo' if x.get('photo') else 'video' if x.get('video') else 'unknown' for x in results],'posted_at':dt.datetime.now(dt.timezone.utc).isoformat()}
+    STATE.write_text(json.dumps({'published':seen},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    print('Published editorial album',o['key']);continue
    photo=o['image']
    if isinstance(photo,str) and photo.startswith('https://'):
     try:result=call(token,'sendPhoto',dict(base,photo=photo,caption=message(o)))

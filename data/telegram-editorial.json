@@ -11,5 +11,31 @@
       "profile": "NTI-Badbadak-v0.1",
       "family": "تصویری و فصلی"
     }
+  },
+  "reissues": {
+    "reissue:masuleh-snow-855-media-01": {
+      "status": "ready",
+      "source_key": "external:bartarinha:42bf0ee4ea25",
+      "original_message_id": 855,
+      "source_url": "https://www.bartarinha.ir/fa/tiny/news-1636644",
+      "title": "ماسوله زیر لحاف سفید برف",
+      "summary": "برف روی بام‌ها و کوچه‌های پلکانی ماسوله نشسته است. این قاب و ویدئو از گزارش تصویری برترین‌ها در جمعه ۲۷ آذر است.",
+      "category": "✈️ سفر و گردشگری",
+      "profile": "NTI-Badbadak-v0.1",
+      "family": "تصویری و فصلی",
+      "media_reviewed": true,
+      "media": [
+        {
+          "type": "photo",
+          "url": "https://mcdn.bartarinha.ir/ao/1a2887acbf3_691fae.webp",
+          "credit": "برترین‌ها؛ قاب اصلی ویدئو"
+        },
+        {
+          "type": "video",
+          "url": "https://mcdn.bartarinha.ir/d/1a2887acbf3_691fae/1.mp4",
+          "credit": "برترین‌ها؛ فایل قابل دریافت از پخش‌کننده خبر"
+        }
+      ]
+    }
   }
 }
