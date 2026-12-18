@@ -2,6 +2,7 @@ import json,os,re,html,sys,time,argparse,datetime as dt,urllib.request,urllib.pa
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 STATE=ROOT/'data/telegram-published.json'
+EDITORIAL=ROOT/'data/telegram-editorial.json'
 SOURCES=[('featured-news.json','featured'),('stories.json','story'),('meshki-news-feed.json','meshki'),('bartarinha-feed.json','external'),('rokna-feed.json','external'),('7sobh-feed.json','external')]
 MATCH=re.compile('بازیگر|خواننده|سینما|سریال|هنرمند|کنسرت|سلبریتی|فیلم|چهره|آرایش|زیبایی|پوست|پوشاک|لباس|استایل|فشن|خوراک|غذا|رستوران|آشپزی|قهوه|شیرینی|سلامت|پزشکی|بیماری|درمان|گردشگری|هتل|سفر|فناوری|تکنولوژی|گجت|آیفون|حادثه|تصادف|آتش.?سوزی|جنجال|حاشیه|قتل|شهربازی|عروسی|ازدواج|طلاق|فیلیمو|فیلم.?نت|نماوا')
 BLOCK=re.compile('نفتکش|سپاه|موشک|حمله نظامی|تنگه هرمز|غزه|انتخابات|نتانیاهو|کنست|انصارالله|جنگ|سفیر|دیپلمات|وزیر|رئیس.?جمهور|جاسوسی|تروریست|پایگاه نظامی|ناتو')
@@ -60,6 +61,28 @@ SOURCENAMES={'bartarinha-feed.json':'برترین‌ها','rokna-feed.json':'ر�
 def clean_text(value):
  value=html.unescape(re.sub(r'<[^>]+>',' ',str(value or '')))
  return re.sub(r'\s+',' ',value).strip()
+def editorial_pending(candidates, seen, plan):
+ # Fail closed: only a ready editorial packet linked to the exact fresh source can pass.
+ if not isinstance(plan,dict) or plan.get('schema_version')!=1 or not isinstance(plan.get('items'),dict):
+  raise ValueError('Editorial queue missing or malformed; no raw posts sent')
+ out=[]
+ for original in candidates:
+  key=original['key']
+  if key in seen:continue
+  packet=plan['items'].get(key)
+  if not isinstance(packet,dict) or packet.get('status')!='ready':continue
+  if packet.get('source_url')!=original['link']:continue
+  title,summary=packet.get('title'),packet.get('summary')
+  if not isinstance(title,str) or not isinstance(summary,str):continue
+  title,summary=clean_text(title),clean_text(summary)
+  if not 4<=len(title)<=170 or not 8<=len(summary)<=240 or title==clean_text(original['title']) or title==summary:continue
+  item=dict(original,title=title,summary=summary)
+  # Reuse an image only if its rights have been reviewed in the editorial packet.
+  if packet.get('image_approved') is not True:item['image']=None
+  if packet.get('category') in [label for label,_ in CATEGORIES]+['🪁 تازه‌های بادبادک']:
+   item['category']=packet['category']
+  out.append(item)
+ return out
 def category(title):
  for label,pattern in CATEGORIES:
   if re.search(pattern,title,re.IGNORECASE):return label
@@ -71,7 +94,7 @@ def message(o):
  if len(summary)>240:
   cut=summary[:241].rsplit(' ',1)[0]
   summary=(cut or summary[:240]).rstrip(' ،؛.\u060c')+'…'
- parts=[category(title),'<b>'+html.escape(title)+'</b>']
+ parts=[o.get('category') or category(title),'<b>'+html.escape(title)+'</b>']
  if summary:parts.append(html.escape(summary))
  parts.append('منبع: '+html.escape(SOURCENAMES.get(o.get('source'),'بادبادک'))+'  |  @badbadakmedia')
  return '\n\n'.join(parts)
@@ -107,19 +130,24 @@ def main():
   sent=call(token,'sendMessage',{'chat_id':'-1004451374854','text':'🪁 پیام آزمایشی بادبادک\n\nاتصال انتشار خودکار بادبادک به این کانال با موفقیت آزمایش شد.\n\n@badbadakmedia'})
   print('Telegram test sent; message_id:',sent['message_id'])
   return
- state=read(STATE,{})
+ state=read(STATE,None)
+ if STATE.exists() and (not isinstance(state,dict) or not isinstance(state.get('published'),dict)):
+  sys.exit('Publication history unreadable; no posts sent')
  seen=state.get('published',{}) if isinstance(state,dict) else {}
  candidates=collect()
  if not STATE.exists():
   seen.update({x['key']:'bootstrap' for x in candidates})
   STATE.write_text(json.dumps({'published':seen},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
   print('Initialized without sending archived news:',len(candidates));return
- pending=[x for x in candidates if x['key'] not in seen]
- if not pending:print('No new items');return
+ try:pending=editorial_pending(candidates,seen,read(EDITORIAL,None))
+ except ValueError as e:sys.exit(str(e))
+ if not pending:print('No fresh editorial-approved items; raw items held');return
  token=os.getenv('NESHANIKERMAN_BOT_TOKEN','')
  if not token:sys.exit('Missing NESHANIKERMAN_BOT_TOKEN secret; no posts sent')
  me=call(token,'getMe',{})
  if me.get('username','').lower()!='neshanikermanbot':sys.exit('Wrong bot account; no posts sent')
+ chat=call(token,'getChat',{'chat_id':'-1004451374854'})
+ if chat.get('type')!='channel' or chat.get('username','').lower()!='badbadakmedia':sys.exit('Wrong destination channel; no posts sent')
  member=call(token,'getChatMember',{'chat_id':'-1004451374854','user_id':me['id']})
  if member.get('status') not in ('administrator','creator') or (member.get('status')=='administrator' and not member.get('can_post_messages',False)):sys.exit('Bot needs channel post permission')
  failures=0

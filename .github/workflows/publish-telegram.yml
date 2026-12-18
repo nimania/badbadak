@@ -9,6 +9,7 @@ on:
       - 'data/bartarinha-feed.json'
       - 'data/rokna-feed.json'
       - 'data/7sobh-feed.json'
+      - 'data/telegram-editorial.json'
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:

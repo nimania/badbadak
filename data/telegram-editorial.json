@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "items": {
+    "external:bartarinha:42bf0ee4ea25": {
+      "status": "ready",
+      "source_url": "https://www.bartarinha.ir/fa/tiny/news-1636644",
+      "title": "ماسوله زیر لحاف سفید برف",
+      "summary": "برترین‌ها از سفیدپوش شدن ماسوله خبر داده است؛ برف، خانه‌های پلکانی این شهر تاریخی گیلان را به منظره‌ای زمستانی تبدیل کرده است.",
+      "category": "✈️ سفر و گردشگری",
+      "image_approved": false,
+      "profile": "NTI-Badbadak-v0.1",
+      "family": "تصویری و فصلی"
+    }
+  }
+}
