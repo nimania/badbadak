@@ -4,8 +4,8 @@ from scripts.publish_telegram import editorial_pending, message
 
 class EditorialGateTest(unittest.TestCase):
     def setUp(self):
-        self.item={"key":"external:test","title":"تیتر خام خبر","summary":"متن خام منبع","link":"https://example.com/news","image":"https://example.com/photo.jpg","date":dt.datetime.now(dt.timezone.utc),"source":"bartarinha-feed.json"}
-        self.packet={"status":"ready","source_url":self.item["link"],"title":"تیتر تازه بادبادک","summary":"این متن بازنویسی شده و مستقل است.","category":"🪁 تازه‌های بادبادک"}
+        self.item={"key":"external:test","title":"تیتر خام خبر","summary":"متن خام منبع","link":"https://example.com/news","image":"https://cdn.bartarinha.ir/photo.jpg","date":dt.datetime.now(dt.timezone.utc),"source":"bartarinha-feed.json"}
+        self.packet={"status":"ready","source_url":self.item["link"],"title":"تیتر تازه بادبادک","summary":"این متن بازنویسی شده و مستقل است.","category":"🪁 تازه‌های بادبادک","text_only_approved":True}
     def queue(self,packet=None):
         return {"schema_version":1,"items":{self.item["key"]:packet or self.packet}}
     def test_only_editorial_copy_and_no_unapproved_image(self):
